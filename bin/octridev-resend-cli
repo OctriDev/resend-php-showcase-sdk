@@ -1,0 +1,2089 @@
+<?php
+
+declare(strict_types=1);
+
+$autoload = __DIR__ . '/../vendor/autoload.php';
+if (is_file($autoload)) {
+    require_once $autoload;
+} else {
+    // A checkout without Composer: each class is in the file that declares it.
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__ . '/../src')) as $file) {
+        if ($file->getExtension() !== 'php') continue;
+        $declaration = '/^(?:(?:final|abstract|readonly) )*(?:class|interface|trait|enum) (\w+)/m';
+        preg_match_all($declaration, (string) file_get_contents($file->getPathname()), $names);
+        foreach ($names[1] as $name) $files["OctridevResend\\{$name}"] = $file->getPathname();
+    }
+    spl_autoload_register(static function (string $class) use ($files): void {
+        if (isset($files[$class])) require_once $files[$class];
+    });
+}
+
+final class OctridevResendCliError extends RuntimeException
+{
+    public function __construct(public readonly string $diagnosticCode, string $message)
+    {
+        parent::__construct($message);
+    }
+}
+
+/** @var array<string, array{class: string, method: string, dispatch: string, namespacePath: list<string>, summary: string, argumentStyle: string, args: list<array{name: string, flag: string, required: bool, type: string, list?: string, items?: string}>}> $commands */
+$commands = [
+    "emails-send" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "send",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Sends an email to one or more recipients.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "from", "flag" => "--from", "required" => true, "type" => "string"],
+            ["name" => "to", "flag" => "--to", "required" => true, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => true, "type" => "string"],
+            ["name" => "idempotencyKey", "flag" => "--idempotency-key", "required" => false, "type" => "string"],
+            ["name" => "bcc", "flag" => "--bcc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "cc", "flag" => "--cc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "replyTo", "flag" => "--reply-to", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "template", "flag" => "--template", "required" => false, "type" => "\\OctridevResend\\EmailTemplateInput"],
+            ["name" => "headers", "flag" => "--headers", "required" => false, "type" => "array"],
+            ["name" => "scheduledAt", "flag" => "--scheduled-at", "required" => false, "type" => "string"],
+            ["name" => "attachments", "flag" => "--attachments", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "tags", "flag" => "--tags", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "topicId", "flag" => "--topic-id", "required" => false, "type" => "string"],
+        ],
+    ],
+    "emails-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Lists emails with cursor-based pagination.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "emails-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Retrieves a single email by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "emails-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Updates the scheduled send time for a single email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "emails-cancel" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "cancel",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Cancels the scheduled send of an email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "emails-share" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "share",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Creates a shareable link for a sent or received email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+            ["name" => "expiresIn", "flag" => "--expires-in", "required" => false, "type" => "string"],
+        ],
+    ],
+    "emails-send-batch" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "sendBatch",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Submits a batch of email messages for sending, with up to 100 emails in the batch.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "idempotencyKey", "flag" => "--idempotency-key", "required" => false, "type" => "string"],
+            ["name" => "body", "flag" => "--body", "required" => false, "type" => "array"],
+        ],
+    ],
+    "emails-list-attachments" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listAttachments",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Lists the attachments for a sent email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "emails-get-attachment" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getAttachment",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Retrieves a single attachment for a sent email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+            ["name" => "attachmentId", "flag" => "--attachment-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["receivingEmails"],
+        "summary" => "Lists received emails with cursor-based pagination.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["receivingEmails"],
+        "summary" => "Retrieves a received email by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "list-attachments" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listAttachments",
+        "dispatch" => "instance",
+        "namespacePath" => ["receivingEmails"],
+        "summary" => "Lists attachments for a received email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "get-attachment" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getAttachment",
+        "dispatch" => "instance",
+        "namespacePath" => ["receivingEmails"],
+        "summary" => "Retrieves an attachment belonging to a received email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+            ["name" => "attachmentId", "flag" => "--attachment-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "get-metrics" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getMetrics",
+        "dispatch" => "instance",
+        "namespacePath" => ["emails"],
+        "summary" => "Retrieves account-level email metrics for a date range, optionally broken down by dimensions.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "startDate", "flag" => "--start-date", "required" => false, "type" => "string"],
+            ["name" => "endDate", "flag" => "--end-date", "required" => false, "type" => "string"],
+            ["name" => "timezone", "flag" => "--timezone", "required" => false, "type" => "string"],
+            ["name" => "granularity", "flag" => "--granularity", "required" => false, "type" => "\\OctridevResend\\GetMetricsGranularity|string"],
+            ["name" => "metrics", "flag" => "--metrics", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "dimensions", "flag" => "--dimensions", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "domainId", "flag" => "--domain-id", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "emailId", "flag" => "--email-id", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "broadcastId", "flag" => "--broadcast-id", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+        ],
+    ],
+    "domains-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Creates a domain for sending or receiving email.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "region", "flag" => "--region", "required" => false, "type" => "\\OctridevResend\\DomainsCreateRegion|string"],
+            ["name" => "customReturnPath", "flag" => "--custom-return-path", "required" => false, "type" => "string"],
+            ["name" => "openTracking", "flag" => "--open-tracking", "required" => false, "type" => "bool"],
+            ["name" => "clickTracking", "flag" => "--click-tracking", "required" => false, "type" => "bool"],
+            ["name" => "tls", "flag" => "--tls", "required" => false, "type" => "\\OctridevResend\\DomainsCreateTls|string"],
+            ["name" => "capabilities", "flag" => "--capabilities", "required" => false, "type" => "\\OctridevResend\\DomainCapabilities"],
+            ["name" => "trackingSubdomain", "flag" => "--tracking-subdomain", "required" => false, "type" => "string"],
+        ],
+    ],
+    "domains-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Lists domains in the account.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "domains-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Retrieves a domain by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "domainId", "flag" => "--domain-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "domains-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Updates the configuration of an existing domain.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "domainId", "flag" => "--domain-id", "required" => true, "type" => "string"],
+            ["name" => "openTracking", "flag" => "--open-tracking", "required" => false, "type" => "bool"],
+            ["name" => "clickTracking", "flag" => "--click-tracking", "required" => false, "type" => "bool"],
+            ["name" => "tls", "flag" => "--tls", "required" => false, "type" => "\\OctridevResend\\DomainsUpdateTls|string"],
+            ["name" => "capabilities", "flag" => "--capabilities", "required" => false, "type" => "\\OctridevResend\\DomainCapabilities"],
+            ["name" => "trackingSubdomain", "flag" => "--tracking-subdomain", "required" => false, "type" => "string"],
+        ],
+    ],
+    "domains-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Deletes an existing domain. Use `domain_id` to select the domain to remove; the response indicates whether deletion succeeded.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "domainId", "flag" => "--domain-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "domains-verify" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "verify",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Triggers verification of a domain's DNS records, including DKIM, SPF, and the tracking CNAME when a tracking subdomain is…",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "domainId", "flag" => "--domain-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "domains-create-claim" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "createClaim",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Start a claim for a domain that another Resend account has already verified.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "region", "flag" => "--region", "required" => false, "type" => "\\OctridevResend\\DomainsCreateClaimRegion|string"],
+            ["name" => "customReturnPath", "flag" => "--custom-return-path", "required" => false, "type" => "string"],
+            ["name" => "openTracking", "flag" => "--open-tracking", "required" => false, "type" => "bool"],
+            ["name" => "clickTracking", "flag" => "--click-tracking", "required" => false, "type" => "bool"],
+            ["name" => "trackingSubdomain", "flag" => "--tracking-subdomain", "required" => false, "type" => "string"],
+        ],
+    ],
+    "domains-get-claim" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getClaim",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Retrieves the latest claim for the placeholder domain created by a domain claim.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "domainId", "flag" => "--domain-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "domains-verify-claim" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "verifyClaim",
+        "dispatch" => "instance",
+        "namespacePath" => ["domains"],
+        "summary" => "Triggers asynchronous DNS verification and ownership transfer for a domain claim.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "domainId", "flag" => "--domain-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "api-keys-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["apiKeys"],
+        "summary" => "Creates a new API key.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "permission", "flag" => "--permission", "required" => false, "type" => "\\OctridevResend\\ApiKeysCreatePermission|string"],
+            ["name" => "domainId", "flag" => "--domain-id", "required" => false, "type" => "string"],
+        ],
+    ],
+    "api-keys-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["apiKeys"],
+        "summary" => "Lists API keys available to the authenticated user.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "api-keys-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["apiKeys"],
+        "summary" => "Updates the name of an existing API key.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "apiKeyId", "flag" => "--api-key-id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+        ],
+    ],
+    "api-keys-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["apiKeys"],
+        "summary" => "Deletes an existing API key.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "apiKeyId", "flag" => "--api-key-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "list-grants" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listGrants",
+        "dispatch" => "instance",
+        "namespacePath" => ["oauth"],
+        "summary" => "Lists OAuth grants available to the authenticated user.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "revoke-oauth-grant" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "revokeGrant",
+        "dispatch" => "instance",
+        "namespacePath" => ["oauth"],
+        "summary" => "Revokes an OAuth grant, removing the authorization associated with it.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "oauthGrantId", "flag" => "--oauth-grant-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "templates-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["templates"],
+        "summary" => "Creates a new email template from its name and HTML content.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => true, "type" => "string"],
+            ["name" => "alias", "flag" => "--alias", "required" => false, "type" => "string"],
+            ["name" => "from", "flag" => "--from", "required" => false, "type" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => false, "type" => "string"],
+            ["name" => "replyTo", "flag" => "--reply-to", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "variables", "flag" => "--variables", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+        ],
+    ],
+    "templates-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["templates"],
+        "summary" => "Lists templates available to the authenticated user.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "templates-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["templates"],
+        "summary" => "Retrieves a template by its ID or alias.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "templates-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["templates"],
+        "summary" => "Updates an existing template with the fields you provide.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "alias", "flag" => "--alias", "required" => false, "type" => "string"],
+            ["name" => "from", "flag" => "--from", "required" => false, "type" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => false, "type" => "string"],
+            ["name" => "replyTo", "flag" => "--reply-to", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "variables", "flag" => "--variables", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+        ],
+    ],
+    "templates-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["templates"],
+        "summary" => "Deletes a template selected by its ID or alias.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "templates-publish" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "publish",
+        "dispatch" => "instance",
+        "namespacePath" => ["templates"],
+        "summary" => "Publishes a template selected by its ID or alias. Use this operation to make the template's current version published.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "templates-duplicate" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "duplicate",
+        "dispatch" => "instance",
+        "namespacePath" => ["templates"],
+        "summary" => "Creates a duplicate of a template selected by its ID or alias.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "audiences-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["audiences"],
+        "summary" => "Creates an audience with the name you provide.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+        ],
+    ],
+    "audiences-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["audiences"],
+        "summary" => "Lists audiences with their identifiers, names, and creation timestamps.",
+        "argumentStyle" => "positional",
+        "args" => [
+
+        ],
+    ],
+    "audiences-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["audiences"],
+        "summary" => "Deletes an audience selected by its ID.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "audiences-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["audiences"],
+        "summary" => "Retrieves an audience by its ID.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contacts-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Creates a contact with an email address and optional profile, subscription, and grouping details.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "email", "flag" => "--email", "required" => true, "type" => "string"],
+            ["name" => "firstName", "flag" => "--first-name", "required" => false, "type" => "string"],
+            ["name" => "lastName", "flag" => "--last-name", "required" => false, "type" => "string"],
+            ["name" => "unsubscribed", "flag" => "--unsubscribed", "required" => false, "type" => "bool"],
+            ["name" => "properties", "flag" => "--properties", "required" => false, "type" => "array"],
+            ["name" => "segments", "flag" => "--segments", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "topics", "flag" => "--topics", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "audienceId", "flag" => "--audience-id", "required" => false, "type" => "string"],
+        ],
+    ],
+    "contacts-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Lists contacts, with each result including contact information.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "contacts-create-import" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "createImport",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Creates a contact import from a CSV file.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "file", "flag" => "--file", "required" => true, "type" => "file"],
+            ["name" => "columnMap", "flag" => "--column-map", "required" => false, "type" => "string"],
+            ["name" => "onConflict", "flag" => "--on-conflict", "required" => false, "type" => "\\OctridevResend\\ContactsCreateImportOnConflict|string"],
+            ["name" => "segments", "flag" => "--segments", "required" => false, "type" => "string"],
+            ["name" => "topics", "flag" => "--topics", "required" => false, "type" => "string"],
+        ],
+    ],
+    "contacts-list-imports" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listImports",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Lists contact imports and their processing information.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "status", "flag" => "--status", "required" => false, "type" => "\\OctridevResend\\ContactsListImportsStatus|string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "contacts-get-import" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getImport",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Retrieves a contact import by its identifier. Use the import record to review its status, timestamps, and processing counts.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contacts-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Retrieves a contact by its ID or email address.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contacts-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Updates a contact identified by its ID or email address.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "email", "flag" => "--email", "required" => false, "type" => "string"],
+            ["name" => "firstName", "flag" => "--first-name", "required" => false, "type" => "string"],
+            ["name" => "lastName", "flag" => "--last-name", "required" => false, "type" => "string"],
+            ["name" => "unsubscribed", "flag" => "--unsubscribed", "required" => false, "type" => "bool"],
+            ["name" => "properties", "flag" => "--properties", "required" => false, "type" => "array"],
+        ],
+    ],
+    "contacts-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Deletes a contact identified by its ID or email address. Use this operation to remove the contact from the contacts resource.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "broadcasts-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Creates a broadcast with sender, subject, and segment details.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "segmentId", "flag" => "--segment-id", "required" => true, "type" => "string"],
+            ["name" => "from", "flag" => "--from", "required" => true, "type" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "audienceId", "flag" => "--audience-id", "required" => false, "type" => "string"],
+            ["name" => "replyTo", "flag" => "--reply-to", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "previewText", "flag" => "--preview-text", "required" => false, "type" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "topicId", "flag" => "--topic-id", "required" => false, "type" => "string"],
+            ["name" => "send", "flag" => "--send", "required" => false, "type" => "bool"],
+            ["name" => "scheduledAt", "flag" => "--scheduled-at", "required" => false, "type" => "string"],
+        ],
+    ],
+    "broadcasts-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Lists broadcasts and their delivery or scheduling information.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "broadcasts-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Deletes an existing broadcast that is in draft status. Use this operation to remove a draft broadcast that you no longer need.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "broadcasts-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Retrieves a single broadcast by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "broadcasts-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Updates the name, audience, sender, content, or topic of an existing broadcast.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "audienceId", "flag" => "--audience-id", "required" => false, "type" => "string"],
+            ["name" => "segmentId", "flag" => "--segment-id", "required" => false, "type" => "string"],
+            ["name" => "from", "flag" => "--from", "required" => false, "type" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => false, "type" => "string"],
+            ["name" => "replyTo", "flag" => "--reply-to", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "previewText", "flag" => "--preview-text", "required" => false, "type" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "topicId", "flag" => "--topic-id", "required" => false, "type" => "string"],
+        ],
+    ],
+    "broadcasts-send" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "send",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Submits a broadcast for sending or schedules it for later delivery.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "scheduledAt", "flag" => "--scheduled-at", "required" => false, "type" => "string"],
+        ],
+    ],
+    "broadcasts-cancel" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "cancel",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Cancels a queued or scheduled broadcast.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "broadcasts-duplicate" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "duplicate",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Creates a new draft broadcast with the same segment, topic, sender, subject, reply-to, preview text, and content as the source.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "list-recipients" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listRecipients",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Lists recipients of a broadcast filtered by recipient event type, such as opened, clicked, or bounced.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "type", "flag" => "--type", "required" => true, "type" => "\\OctridevResend\\ListRecipientsType|string"],
+            ["name" => "email", "flag" => "--email", "required" => false, "type" => "string"],
+            ["name" => "bounceType", "flag" => "--bounce-type", "required" => false, "type" => "\\OctridevResend\\ListRecipientsBounceType|string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "broadcasts-list-clicked-links" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listClickedLinks",
+        "dispatch" => "instance",
+        "namespacePath" => ["broadcasts"],
+        "summary" => "Lists the links clicked in a broadcast and their click counts.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "webhooks-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Creates a webhook subscription that delivers selected event types to a specified endpoint.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "endpoint", "flag" => "--endpoint", "required" => true, "type" => "string"],
+            ["name" => "events", "flag" => "--events", "required" => true, "type" => "array", "list" => "always", "items" => "string"],
+        ],
+    ],
+    "webhooks-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Lists webhooks configured for your account.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "webhooks-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Retrieves a webhook by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "webhooks-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Updates the endpoint URL, subscribed event types, or status of a webhook.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+            ["name" => "endpoint", "flag" => "--endpoint", "required" => false, "type" => "string"],
+            ["name" => "events", "flag" => "--events", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "status", "flag" => "--status", "required" => false, "type" => "\\OctridevResend\\WebhooksUpdateStatus|string"],
+        ],
+    ],
+    "webhooks-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Deletes a webhook. Use this endpoint when you no longer want the webhook to receive event deliveries; the response indicates…",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "webhooks-rotate-signing-secret" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "rotateSigningSecret",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Rotates the signing secret for a webhook and returns the new secret.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "webhooks-list-events" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listEvents",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Lists events associated with a webhook.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+        ],
+    ],
+    "webhooks-get-event" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getEvent",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Retrieves a specific event associated with a webhook.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+            ["name" => "eventId", "flag" => "--event-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "webhooks-replay-event" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "replayEvent",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Triggers one additional delivery of a webhook event.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+            ["name" => "eventId", "flag" => "--event-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "webhooks-list-event-attempts" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listEventAttempts",
+        "dispatch" => "instance",
+        "namespacePath" => ["webhooks"],
+        "summary" => "Lists delivery attempts for a specific event associated with a webhook.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "webhookId", "flag" => "--webhook-id", "required" => true, "type" => "string"],
+            ["name" => "eventId", "flag" => "--event-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+        ],
+    ],
+    "segments-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["segments"],
+        "summary" => "Creates a segment. Provide a `name` and optionally specify the audience and filter conditions for the segment.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "audienceId", "flag" => "--audience-id", "required" => false, "type" => "string"],
+            ["name" => "filter", "flag" => "--filter", "required" => false, "type" => "array"],
+        ],
+    ],
+    "segments-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["segments"],
+        "summary" => "Lists segments. Use `limit` to control the number of results and `after` or `before` to navigate the results with cursors.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "segments-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["segments"],
+        "summary" => "Retrieves a segment by its identifier. Use the segment ID to look up a specific segment and its filter conditions.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "segments-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["segments"],
+        "summary" => "Updates the name of an existing segment. Supply `name` in the request body to set the segment's name.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+        ],
+    ],
+    "segments-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["segments"],
+        "summary" => "Deletes an existing segment. Use the segment ID to select the segment to remove.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "segments-list-contacts" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listContacts",
+        "dispatch" => "instance",
+        "namespacePath" => ["segments"],
+        "summary" => "Lists the contacts in a segment.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "topics-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["topics"],
+        "summary" => "Creates a topic for organizing contact subscriptions.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "defaultSubscription", "flag" => "--default-subscription", "required" => true, "type" => "\\OctridevResend\\TopicsCreateDefaultSubscription|string"],
+            ["name" => "description", "flag" => "--description", "required" => false, "type" => "string"],
+            ["name" => "visibility", "flag" => "--visibility", "required" => false, "type" => "\\OctridevResend\\TopicsCreateVisibility|string"],
+        ],
+    ],
+    "topics-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["topics"],
+        "summary" => "Lists topics with cursor-based pagination.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "topics-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["topics"],
+        "summary" => "Retrieves a topic by its identifier. Use the topic ID to look up its name, subscription default, visibility, and other details.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "topics-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["topics"],
+        "summary" => "Updates the name, description, or visibility of an existing topic.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "description", "flag" => "--description", "required" => false, "type" => "string"],
+            ["name" => "visibility", "flag" => "--visibility", "required" => false, "type" => "\\OctridevResend\\TopicsUpdateVisibility|string"],
+        ],
+    ],
+    "topics-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["topics"],
+        "summary" => "Deletes an existing topic. Use the topic ID to select the topic to remove.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contact-properties-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["contactProperties"],
+        "summary" => "Creates a custom property that you can use to store contact data.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "key", "flag" => "--key", "required" => true, "type" => "string"],
+            ["name" => "type", "flag" => "--type", "required" => true, "type" => "\\OctridevResend\\ContactPropertiesCreateType|string"],
+            ["name" => "fallbackValue", "flag" => "--fallback-value", "required" => false, "type" => "string|float"],
+        ],
+    ],
+    "contact-properties-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["contactProperties"],
+        "summary" => "Lists contact properties with cursor-based pagination.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "contact-properties-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["contactProperties"],
+        "summary" => "Retrieves a contact property by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contact-properties-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["contactProperties"],
+        "summary" => "Updates the fallback value for an existing contact property.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+            ["name" => "fallbackValue", "flag" => "--fallback-value", "required" => false, "type" => "string|float"],
+        ],
+    ],
+    "contact-properties-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["contactProperties"],
+        "summary" => "Deletes an existing contact property. Use the property ID to select the property you want to remove.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "id", "flag" => "--id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contacts-list-segments" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listSegments",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Lists the segments associated with a contact.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "contactId", "flag" => "--contact-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "contacts-add-segment" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "addSegment",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Adds a contact to a segment. Supply the contact’s ID or email address and the segment ID to select the membership to create.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "contactId", "flag" => "--contact-id", "required" => true, "type" => "string"],
+            ["name" => "segmentId", "flag" => "--segment-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contacts-remove-segment" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "removeSegment",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Removes a contact from a segment. Supply the contact’s ID or email address and the segment ID to select the membership to remove.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "contactId", "flag" => "--contact-id", "required" => true, "type" => "string"],
+            ["name" => "segmentId", "flag" => "--segment-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "contacts-list-topics" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listTopics",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Lists the topics and subscription statuses associated with a contact.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "contactId", "flag" => "--contact-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "contacts-update-topics" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "updateTopics",
+        "dispatch" => "instance",
+        "namespacePath" => ["contacts"],
+        "summary" => "Updates a contact’s subscriptions to topics. Supply the required `topics` array with each topic ID and its subscription status.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "contactId", "flag" => "--contact-id", "required" => true, "type" => "string"],
+            ["name" => "topics", "flag" => "--topics", "required" => true, "type" => "array", "list" => "always", "items" => "array"],
+        ],
+    ],
+    "logs-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["logs"],
+        "summary" => "Lists logs with cursor-based pagination.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "logs-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["logs"],
+        "summary" => "Retrieves a single log record by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "logId", "flag" => "--log-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "automations-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Creates an automation workflow from its name, steps, and connections.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "steps", "flag" => "--steps", "required" => true, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "connections", "flag" => "--connections", "required" => true, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "status", "flag" => "--status", "required" => false, "type" => "\\OctridevResend\\AutomationsCreateStatus|string"],
+        ],
+    ],
+    "automations-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Lists automations, with optional filtering by status and cursor-based pagination.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "status", "flag" => "--status", "required" => false, "type" => "\\OctridevResend\\AutomationsListStatus|string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "automations-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Retrieves a single automation and its active workflow version.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "automationId", "flag" => "--automation-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "automations-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Updates an automation's name, status, or workflow graph.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "automationId", "flag" => "--automation-id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "status", "flag" => "--status", "required" => false, "type" => "\\OctridevResend\\AutomationsUpdateStatus|string"],
+            ["name" => "steps", "flag" => "--steps", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "connections", "flag" => "--connections", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+        ],
+    ],
+    "automations-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Deletes an automation by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "automationId", "flag" => "--automation-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "automations-duplicate" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "duplicate",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Duplicates an existing automation to create a separate automation.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "automationId", "flag" => "--automation-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "automations-stop" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "stop",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Stops an automation by its identifier.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "automationId", "flag" => "--automation-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "automations-list-runs" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listRuns",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Lists runs for a specific automation, with optional filtering by run status and cursor-based pagination.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "automationId", "flag" => "--automation-id", "required" => true, "type" => "string"],
+            ["name" => "status", "flag" => "--status", "required" => false, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "automations-get-run" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getRun",
+        "dispatch" => "instance",
+        "namespacePath" => ["automations"],
+        "summary" => "Retrieves a single run for a specific automation.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "automationId", "flag" => "--automation-id", "required" => true, "type" => "string"],
+            ["name" => "runId", "flag" => "--run-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "events-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["events"],
+        "summary" => "Creates a new event with a name and an optional payload schema.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "schema", "flag" => "--schema", "required" => false, "type" => "array"],
+        ],
+    ],
+    "events-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["events"],
+        "summary" => "Lists events available to your account.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "events-send" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "send",
+        "dispatch" => "instance",
+        "namespacePath" => ["events"],
+        "summary" => "Sends an event and associates it with a contact or an email address.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "event", "flag" => "--event", "required" => true, "type" => "string"],
+            ["name" => "contactId", "flag" => "--contact-id", "required" => false, "type" => "string"],
+            ["name" => "email", "flag" => "--email", "required" => false, "type" => "string"],
+            ["name" => "payload", "flag" => "--payload", "required" => false, "type" => "array"],
+        ],
+    ],
+    "events-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["events"],
+        "summary" => "Retrieves an event by its UUID or event name.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "identifier", "flag" => "--identifier", "required" => true, "type" => "string"],
+        ],
+    ],
+    "events-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["events"],
+        "summary" => "Updates the payload schema for an existing event.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "identifier", "flag" => "--identifier", "required" => true, "type" => "string"],
+            ["name" => "schema", "flag" => "--schema", "required" => true, "type" => "array"],
+        ],
+    ],
+    "events-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["events"],
+        "summary" => "Deletes an event identified by its UUID or name.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "identifier", "flag" => "--identifier", "required" => true, "type" => "string"],
+        ],
+    ],
+    "suppressions-add" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "add",
+        "dispatch" => "instance",
+        "namespacePath" => ["suppressions"],
+        "summary" => "Creates a suppression for an email address. Supply the required `email` value to add that address to the suppression list.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "email", "flag" => "--email", "required" => true, "type" => "string"],
+        ],
+    ],
+    "suppressions-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["suppressions"],
+        "summary" => "Lists suppressions, with an optional filter for their origin.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "origin", "flag" => "--origin", "required" => false, "type" => "\\OctridevResend\\SuppressionsListOrigin|string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "suppressions-batch-add" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "batchAdd",
+        "dispatch" => "instance",
+        "namespacePath" => ["suppressions"],
+        "summary" => "Adds multiple email addresses to the suppression list in one request.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emails", "flag" => "--emails", "required" => true, "type" => "array", "list" => "always", "items" => "string"],
+        ],
+    ],
+    "suppressions-batch-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "batchRemove",
+        "dispatch" => "instance",
+        "namespacePath" => ["suppressions"],
+        "summary" => "Removes multiple suppressions from the suppression list in one request.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emails", "flag" => "--emails", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "ids", "flag" => "--ids", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+        ],
+    ],
+    "suppressions-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["suppressions"],
+        "summary" => "Retrieves a single suppression by its identifier or email address. Use `suppression` to look up the matching suppression record.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "suppression", "flag" => "--suppression", "required" => true, "type" => "string"],
+        ],
+    ],
+    "suppressions-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["suppressions"],
+        "summary" => "Deletes a single suppression by its identifier or email address. Use `suppression` to select the suppression to remove.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "suppression", "flag" => "--suppression", "required" => true, "type" => "string"],
+        ],
+    ],
+    "usage-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["usage"],
+        "summary" => "Retrieves current account usage and plan limits.",
+        "argumentStyle" => "positional",
+        "args" => [
+
+        ],
+    ],
+    "inboxes-create" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "create",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Creates an inbox that sends and receives email at an address on one of the team's domains.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "emailAddress", "flag" => "--email-address", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "fromName", "flag" => "--from-name", "required" => false, "type" => "string"],
+            ["name" => "forwarding", "flag" => "--forwarding", "required" => false, "type" => "bool"],
+        ],
+    ],
+    "inboxes-list" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "list",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Lists the team's inboxes, ordered from newest to oldest.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-get" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "get",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Retrieves a single inbox by its ID or email address.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-update" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "update",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Updates an inbox's internal name or the sender name recipients see.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "fromName", "flag" => "--from-name", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-remove" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "remove",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Deletes an existing inbox. Use its UUID as `inbox_id`; an email address is not accepted for this operation.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-get-agent" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getAgent",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Retrieves the agent settings for an inbox.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-update-agent" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "updateAgent",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Updates the agent settings for an inbox, creating an agent if one is not configured.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "instructions", "flag" => "--instructions", "required" => false, "type" => "string"],
+            ["name" => "tone", "flag" => "--tone", "required" => false, "type" => "string"],
+            ["name" => "enabledActions", "flag" => "--enabled-actions", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+        ],
+    ],
+    "inboxes-list-labels" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listLabels",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Lists the labels attached to an inbox, ordered from oldest to newest.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-create-label" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "createLabel",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Creates a named, colored label on an inbox.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => true, "type" => "string"],
+            ["name" => "color", "flag" => "--color", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-update-label" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "updateLabel",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Updates the name or color of an inbox label.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "labelId", "flag" => "--label-id", "required" => true, "type" => "string"],
+            ["name" => "name", "flag" => "--name", "required" => false, "type" => "string"],
+            ["name" => "color", "flag" => "--color", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-remove-label" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "removeLabel",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Deletes a label from an inbox and removes it from every thread that carries it.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "labelId", "flag" => "--label-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-list-threads" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listThreads",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Lists threads in an inbox, ordered by most recent activity first.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "folders", "flag" => "--folders", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "labels", "flag" => "--labels", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "read", "flag" => "--read", "required" => false, "type" => "bool"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-search-threads" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "searchThreads",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Searches an inbox’s threads by email text, sender or recipient, attachment presence, and date.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "query", "flag" => "--query", "required" => false, "type" => "string"],
+            ["name" => "from", "flag" => "--from", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "to", "flag" => "--to", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "cc", "flag" => "--cc", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "bcc", "flag" => "--bcc", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "hasAttachment", "flag" => "--has-attachment", "required" => false, "type" => "bool"],
+            ["name" => "startDate", "flag" => "--start-date", "required" => false, "type" => "string"],
+            ["name" => "endDate", "flag" => "--end-date", "required" => false, "type" => "string"],
+            ["name" => "folders", "flag" => "--folders", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "labels", "flag" => "--labels", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "read", "flag" => "--read", "required" => false, "type" => "bool"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-get-thread" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getThread",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Retrieves the summary of a single inbox thread.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-update-thread" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "updateThread",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Updates a thread’s read state, folder, or labels.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => true, "type" => "string"],
+            ["name" => "read", "flag" => "--read", "required" => false, "type" => "bool"],
+            ["name" => "folder", "flag" => "--folder", "required" => false, "type" => "\\OctridevResend\\InboxesUpdateThreadFolder|string"],
+            ["name" => "addLabelIds", "flag" => "--add-label-ids", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+            ["name" => "removeLabelIds", "flag" => "--remove-label-ids", "required" => false, "type" => "array", "list" => "always", "items" => "string"],
+        ],
+    ],
+    "inboxes-remove-thread" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "removeThread",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Moves a thread to the `trash` folder and schedules it for deletion in 30 days.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-list-thread-emails" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listThreadEmails",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Lists the messages in a thread, ordered from oldest to newest.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-get-thread-email" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getThreadEmail",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Retrieves a specific email from an inbox thread.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => true, "type" => "string"],
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-reply-thread-email" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "replyThreadEmail",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Submits a reply to a message in an inbox thread directly from the inbox address, without storing a draft.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => true, "type" => "string"],
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+            ["name" => "idempotencyKey", "flag" => "--idempotency-key", "required" => false, "type" => "string"],
+            ["name" => "cc", "flag" => "--cc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "bcc", "flag" => "--bcc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => false, "type" => "string"],
+            ["name" => "replyAll", "flag" => "--reply-all", "required" => false, "type" => "bool"],
+            ["name" => "attachments", "flag" => "--attachments", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "headers", "flag" => "--headers", "required" => false, "type" => "array"],
+        ],
+    ],
+    "inboxes-forward-thread-email" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "forwardThreadEmail",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Submits a forward of a message from the inbox address directly, without storing a draft.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => true, "type" => "string"],
+            ["name" => "emailId", "flag" => "--email-id", "required" => true, "type" => "string"],
+            ["name" => "to", "flag" => "--to", "required" => true, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "idempotencyKey", "flag" => "--idempotency-key", "required" => false, "type" => "string"],
+            ["name" => "cc", "flag" => "--cc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "bcc", "flag" => "--bcc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => false, "type" => "string"],
+            ["name" => "attachments", "flag" => "--attachments", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "headers", "flag" => "--headers", "required" => false, "type" => "array"],
+        ],
+    ],
+    "inboxes-list-drafts" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "listDrafts",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Lists unsent drafts in an inbox, ordered by most recently updated.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "limit", "flag" => "--limit", "required" => false, "type" => "int"],
+            ["name" => "after", "flag" => "--after", "required" => false, "type" => "string"],
+            ["name" => "before", "flag" => "--before", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-create-draft" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "createDraft",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Creates an unsent draft in an inbox, either as a new thread or as a reply in an existing thread.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "idempotencyKey", "flag" => "--idempotency-key", "required" => false, "type" => "string"],
+            ["name" => "to", "flag" => "--to", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "cc", "flag" => "--cc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "bcc", "flag" => "--bcc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => false, "type" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "attachments", "flag" => "--attachments", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+            ["name" => "threadId", "flag" => "--thread-id", "required" => false, "type" => "string"],
+            ["name" => "replyToEmailId", "flag" => "--reply-to-email-id", "required" => false, "type" => "string"],
+        ],
+    ],
+    "inboxes-get-draft" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "getDraft",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Retrieves a specific draft from an inbox.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "draftId", "flag" => "--draft-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-update-draft" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "updateDraft",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Updates the content of an unsent draft in an inbox.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "draftId", "flag" => "--draft-id", "required" => true, "type" => "string"],
+            ["name" => "to", "flag" => "--to", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "cc", "flag" => "--cc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "bcc", "flag" => "--bcc", "required" => false, "type" => "string|array", "list" => "either", "items" => "string"],
+            ["name" => "subject", "flag" => "--subject", "required" => false, "type" => "string"],
+            ["name" => "html", "flag" => "--html", "required" => false, "type" => "string"],
+            ["name" => "text", "flag" => "--text", "required" => false, "type" => "string"],
+            ["name" => "attachments", "flag" => "--attachments", "required" => false, "type" => "array", "list" => "always", "items" => "array"],
+        ],
+    ],
+    "inboxes-remove-draft" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "removeDraft",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Deletes an unsent draft from an inbox.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "draftId", "flag" => "--draft-id", "required" => true, "type" => "string"],
+        ],
+    ],
+    "inboxes-send-draft" => [
+        "class" => "\\OctridevResend\\Resend",
+        "method" => "sendDraft",
+        "dispatch" => "instance",
+        "namespacePath" => ["inboxes"],
+        "summary" => "Submits an unsent draft from the inbox address.",
+        "argumentStyle" => "positional",
+        "args" => [
+            ["name" => "inboxId", "flag" => "--inbox-id", "required" => true, "type" => "string"],
+            ["name" => "draftId", "flag" => "--draft-id", "required" => true, "type" => "string"],
+            ["name" => "idempotencyKey", "flag" => "--idempotency-key", "required" => false, "type" => "string"],
+            ["name" => "headers", "flag" => "--headers", "required" => false, "type" => "array"],
+        ],
+    ],
+];
+
+/** @var list<array{name: string, operationId: string, reason: string}> $excludedCommands */
+$excludedCommands = [
+
+];
+
+/** @return never */
+$fail = static function (string $code, string $message): never {
+    throw new OctridevResendCliError($code, $message);
+};
+
+$printHelp = static function () use ($commands, $excludedCommands): void {
+    echo "Usage: octridev-resend-cli <command> [options]\n\nCommands:\n";
+    if ($commands === []) {
+        echo "  (no CLI commands are available)\n";
+    } else {
+        foreach ($commands as $name => $command) {
+            echo "  {$name}  {$command['summary']}\n";
+        }
+    }
+    if ($excludedCommands !== []) {
+        echo "\nAvailable through the typed PHP API only:\n";
+        foreach ($excludedCommands as $command) {
+            echo "  {$command['name']}  {$command['reason']}\n";
+        }
+    }
+};
+
+$printCommandHelp = static function (string $name, array $command): void {
+    echo "Usage: octridev-resend-cli {$name}";
+    foreach ($command['args'] as $argument) {
+        echo $argument['required'] ? " {$argument['flag']} <value>" : " [{$argument['flag']} <value>]";
+    }
+    if (isset($command['saves'])) echo ' [--output-file <path>]';
+    echo "\n\n{$command['summary']}\n";
+};
+
+// The file at a path, or the files at a JSON list of them.
+$fileValue = static function (string $raw) use ($fail): mixed {
+    $paths = str_starts_with($raw, '[') ? json_decode($raw) : null;
+    $read = static function (mixed $path) use ($fail): object {
+        $data = is_string($path) && is_file($path) ? file_get_contents($path) : false;
+        if ($data === false) $fail('invalid-value', 'cannot read the file ' . json_encode($path, JSON_UNESCAPED_SLASHES));
+        return new \OctridevResend\SdkUploadFile($data, basename($path));
+    };
+    return is_array($paths) ? array_map($read, $paths) : $read($raw);
+};
+
+// The object of a flag as the model that knows most of it.
+$modelValue = static function (string $raw, array $models) use ($fail): object {
+    $value = json_decode($raw);
+    if (!is_object($value)) $fail('invalid-value', "invalid JSON object: {$raw}");
+    $best = null;
+    $known = -1;
+    foreach ($models as $model) {
+        try {
+            $read = $model::fromObject($value);
+        } catch (Throwable $error) {
+            $problem = $error->getMessage();
+            continue;
+        }
+        $fields = count(get_object_vars($read->jsonSerialize()));
+        if ($fields > $known) [$best, $known] = [$read, $fields];
+    }
+    return $best ?? $fail('invalid-value', $problem ?? "invalid JSON object: {$raw}");
+};
+
+$jsonValue = static function (string $raw, string $type) use ($fail, $fileValue, $modelValue): mixed {
+    $baseType = explode('|', $type)[0];
+    if ($type === 'file') return $fileValue($raw);
+    if ($baseType === 'string') return $raw;
+    if ($baseType === 'bool') {
+        $value = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($value === null) $fail('invalid-value', "invalid boolean value: {$raw}");
+        return $value;
+    }
+    if ($baseType === 'int' && filter_var($raw, FILTER_VALIDATE_INT) !== false) return (int) $raw;
+    if ($baseType === 'float' && is_numeric($raw)) return (float) $raw;
+    $models = array_filter(explode('|', $type), static fn(string $name): bool => method_exists($name, 'fromObject'));
+    if (str_starts_with($raw, '{') && $models !== [] && !str_contains($type, 'array')) return $modelValue($raw, $models);
+    if ($baseType === 'array' || str_starts_with($raw, '{') || str_starts_with($raw, '[')) {
+        try {
+            return json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            $fail('invalid-value', "invalid JSON value for {$type}");
+        }
+    }
+    if (class_exists($baseType)) {
+        if (is_a($baseType, BackedEnum::class, true) || method_exists($baseType, 'from')) {
+            try {
+                return $baseType::from($raw);
+            } catch (ValueError|TypeError) {
+                $fail('invalid-value', "invalid value for {$type}: {$raw}");
+            }
+        }
+        if ($models !== []) $fail('invalid-value', "expected a JSON object for {$type}");
+    }
+    return $raw;
+};
+
+// The value of a flag. One for a list is typed once for each item, or once with a JSON list.
+$flagValue = static function (array $typed, array $argument) use ($fail, $fileValue, $jsonValue): mixed {
+    $list = $argument['list'] ?? null;
+    if (count($typed) > 1 && $list === null) $fail('duplicate-argument', 'argument provided more than once');
+    $givesList = $list === 'always' || count($typed) > 1;
+    $type = $givesList && $argument['type'] !== 'file' ? $argument['items'] : $argument['type'];
+    if ($list !== null && count($typed) === 1 && str_starts_with($typed[0], '[')) {
+        return $type === 'file' ? $fileValue($typed[0]) : $jsonValue($typed[0], 'array');
+    }
+    $values = array_map(static fn(string $raw): mixed => $jsonValue($raw, $type), $typed);
+    return $givesList ? $values : $values[0];
+};
+
+$parseArguments = static function (array $rawArguments, array $command) use ($fail, $flagValue): array {
+    $byFlag = [];
+    foreach ($command['args'] as $argument) $byFlag[$argument['flag']] = $argument;
+    $typed = [];
+    $values = [];
+    $outputFile = null;
+    for ($index = 0; $index < count($rawArguments); $index++) {
+        $raw = $rawArguments[$index];
+        if (!str_starts_with($raw, '--')) $fail('unknown-argument', "unknown argument: {$raw}");
+        [$flag, $inline] = array_pad(explode('=', $raw, 2), 2, null);
+        $argument = $byFlag[$flag] ?? null;
+        $saves = $flag === '--output-file' && isset($command['saves']);
+        if ($argument === null && !$saves) $fail('unknown-argument', "unknown argument: {$flag}");
+        $value = $inline;
+        if ($value === null) {
+            $index++;
+            if (!array_key_exists($index, $rawArguments) || str_starts_with($rawArguments[$index], '--')) {
+                $fail('missing-value', "missing value for {$flag}");
+            }
+            $value = $rawArguments[$index];
+        }
+        if ($saves) $outputFile = $value;
+        else $typed[$argument['name']][] = $value;
+    }
+    foreach ($command['args'] as $argument) {
+        if (isset($typed[$argument['name']])) {
+            try {
+                $values[$argument['name']] = $flagValue($typed[$argument['name']], $argument);
+            } catch (OctridevResendCliError $error) {
+                $fail($error->diagnosticCode, "{$argument['flag']}: {$error->getMessage()}");
+            }
+            continue;
+        }
+        if ($argument['required']) $fail('missing-value', "missing value for {$argument['flag']}");
+        $values[$argument['name']] = null;
+    }
+    return [$values, $outputFile];
+};
+
+// What is printed for an answer, or for one item of a stream.
+$written = static function (mixed $value, array $command): string {
+    if ($value === null) return '';
+    if (is_string($value)) {
+        // A file, or a piece of a text that can end in the middle of a word.
+        $ends = isset($command['saves']) || str_ends_with($value, "\n");
+        return $ends ? $value : $value . "\n";
+    }
+    $layout = isset($command['streams']) ? 0 : JSON_PRETTY_PRINT;
+    // Encoded as a request is, which writes dates and empty objects the same way.
+    $json = json_decode((string) \OctridevResend\SdkClient::jsonParameter($value), false, 512, JSON_BIGINT_AS_STRING);
+    return json_encode($json, $layout | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+};
+
+$arguments = array_slice($argv, 1);
+if ($arguments === [] || in_array($arguments[0], ['--help', '-h'], true)) {
+    $printHelp();
+    exit(0);
+}
+
+$commandName = array_shift($arguments);
+if (!is_string($commandName) || !array_key_exists($commandName, $commands)) {
+    fwrite(STDERR, "unknown command: {$commandName}\n");
+    exit(2);
+}
+$command = $commands[$commandName];
+if (in_array('--help', $arguments, true) || in_array('-h', $arguments, true)) {
+    $printCommandHelp($commandName, $command);
+    exit(0);
+}
+
+try {
+    [$values, $outputFile] = $parseArguments($arguments, $command);
+    $config = new \OctridevResend\ClientConfig();
+    $baseUrl = getenv("OCTRIDEV_RESEND_BASE_URL") ?: null;
+    if ($baseUrl !== null) $config->baseUrl = $baseUrl;
+    $json = getenv("OCTRIDEV_RESEND_AUTH") ?: null;
+    // All credentials as one JSON text, or each from a variable of its own.
+    $credentials = $json !== null
+        ? $jsonValue($json, 'array')
+        : [
+            "bearerAuth" => getenv("RESEND_API_KEY") ?: null,
+        ];
+    foreach (array_filter($credentials) as $field => $value) {
+        $config->auth ??= new \OctridevResend\ClientAuthConfig();
+        if (!property_exists($config->auth, $field)) $fail('invalid-value', "OCTRIDEV_RESEND_AUTH has no field {$field}");
+        $config->auth->{$field} = $value;
+    }
+    $parameters = $command['argumentStyle'] === 'object'
+        ? ($values === [] ? [] : [$values])
+        : array_filter($values, static fn(mixed $value): bool => $value !== null);
+    $className = $command['class'];
+    $methodName = $command['method'];
+    if ($command['dispatch'] === 'static') {
+        \OctridevResend\SdkConfig::configure($config);
+        $result = $className::$methodName(...$parameters);
+    } else {
+        $receiver = new $className($config);
+        foreach ($command['namespacePath'] as $segment) $receiver = $receiver->{$segment};
+        $result = $receiver->{$methodName}(...$parameters);
+    }
+    $target = null;
+    foreach ($result instanceof Generator ? $result : [$result] as $answer) {
+        // Opened with the first answer, so a call that fails leaves no file.
+        $target ??= $outputFile === null ? STDOUT : fopen($outputFile, 'wb');
+        if ($target === false) throw new RuntimeException("cannot write to {$outputFile}");
+        fwrite($target, $written($answer, $command));
+    }
+} catch (OctridevResendCliError|\OctridevResend\SdkValidationError $error) {
+    fwrite(STDERR, "{$error->getMessage()}\n");
+    exit(2);
+} catch (Throwable $error) {
+    fwrite(STDERR, "{$error->getMessage()}\n");
+    exit(1);
+}
